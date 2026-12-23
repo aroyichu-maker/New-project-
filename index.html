@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>我要準時收工 — M1 原型</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #14171f;
+      color: #eef1f6;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+      gap: 10px;
+    }
+    .hud {
+      width: 900px;
+      max-width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      background: #1f2430;
+      border: 1px solid #323a4d;
+      border-radius: 10px;
+      padding: 10px 16px;
+      gap: 12px;
+      font-size: 14px;
+    }
+    .hud strong { color: #7dd3fc; font-variant-numeric: tabular-nums; }
+    .hud .overtime { color: #fb7185; }
+    .hud .ontime { color: #4ade80; }
+    .stage {
+      position: relative;
+      width: 900px;
+      max-width: 100%;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #232938;
+      border: 2px solid #3b445b;
+      border-radius: 12px;
+    }
+    .toast {
+      position: absolute;
+      left: 50%;
+      top: 16px;
+      transform: translateX(-50%);
+      background: rgba(15, 18, 26, 0.92);
+      border: 1px solid #fbbf24;
+      color: #fde68a;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 14px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      white-space: nowrap;
+      z-index: 5;
+    }
+    .toast.show { opacity: 1; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 10, 15, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 20;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 560px;
+      max-width: 100%;
+      background: #1d222e;
+      border: 1px solid #475569;
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+    }
+    .modal h2 { margin: 0 0 6px; font-size: 20px; }
+    .meta { color: #94a3b8; font-size: 13px; margin-bottom: 10px; }
+    .reason {
+      background: #131720;
+      border-left: 4px solid #f59e0b;
+      padding: 12px;
+      border-radius: 6px;
+      margin-bottom: 14px;
+      line-height: 1.5;
+    }
+    .choices { display: flex; flex-direction: column; gap: 8px; }
+    button.choice-btn {
+      text-align: left;
+      background: #283042;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 10px;
+      padding: 11px 14px;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1.4;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button.choice-btn:hover {
+      background: #334155;
+      border-color: #7dd3fc;
+    }
+    .choice-rate {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 12px;
+      color: #93c5fd;
+    }
+    .secondary-row {
+      margin-top: 12px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button.action-btn {
+      background: #0ea5e9;
+      color: #08131c;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .log-box {
+      max-height: 160px;
+      overflow-y: auto;
+      background: #131720;
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #cbd5e1;
+      margin: 10px 0;
+    }
+    .hint { color: #94a3b8; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div>時鐘：<strong id="hud-clock">17:55</strong>（目標 18:00）</div>
+    <div>傳送回座位：<strong id="hud-teleports">0</strong> 次</div>
+    <div>道具：<strong id="hud-items">無</strong></div>
+    <div>狀態：<strong id="hud-status">潛行中</strong></div>
+  </div>
+
+  <div class="stage">
+    <canvas id="game" width="900" height="540"></canvas>
+    <div id="toast" class="toast"></div>
+  </div>
+  <div class="hint">操作：WASD / 方向鍵移動｜靠近發光道具自動拾取｜走到右下角綠色 EXIT 打卡下班</div>
+
+  <div id="event-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="meta" id="ev-meta"></div>
+      <h2 id="ev-title"></h2>
+      <div class="reason" id="ev-reason"></div>
+      <div class="choices" id="ev-choices"></div>
+      <div class="secondary-row" id="ev-items"></div>
+    </div>
+  </div>
+
+  <div id="result-modal" class="modal-backdrop">
+    <div class="modal">
+      <h2 id="res-title">打卡結算</h2>
+      <div class="meta" id="res-rank"></div>
+      <div id="res-summary" style="line-height:1.7;"></div>
+      <div class="log-box" id="res-logs"></div>
+      <div class="secondary-row">
+        <button class="action-btn" id="btn-restart">再玩一次</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const EVENTS_DATA = {
+      game: "我要準時收工",
+      version: "demo-m1",
+      clock_rules: {
+        start_time: "17:55",
+        target_time: "18:00",
+        default_fail_penalty_minutes: 120,
+        post_teleport_invulnerable_seconds: 3,
+        reset_npc_alert_on_teleport: true
+      },
+      events: [
+        {
+          id: "boss_report_blitz",
+          npc_role: "boss",
+          npc_name: "林總",
+          title: "今晚就要的跨部門報表",
+          reason: "「你先別走，這份報表今晚要交給董事會，五分鐘就好。」",
+          trigger: { zone: "manager_corridor", alert_threshold: 100, cooldown_seconds: 25 },
+          counter_items: [
+            {
+              item_id: "fake_client_call",
+              effect: "cancel_teleport",
+              override_penalty_minutes: 20,
+              message: "你接起假電話說客戶在線上，林總皺眉放行，但還是多耗了 20 分鐘。"
+            }
+          ],
+          choices: [
+            {
+              id: "c1",
+              label: "「我已把初稿放雲端，明早 09:00 同步最新數據。」",
+              success_rate: 0.65,
+              on_success: { time_delta_minutes: 10, npc_action: "step_aside", log: "林總點點頭放你走，但叮囑明早準時。" },
+              on_fail: { time_delta_minutes: 120, teleport_to_seat: true, stat_tag: "report_victim", log: "林總直接把你拖回座位做報表，時間一口氣加了 2 小時！" }
+            },
+            {
+              id: "c2",
+              label: "「這份需要法務先核對，今晚硬改會有風險。」",
+              success_rate: 0.4,
+              on_success: { time_delta_minutes: 5, npc_action: "stun_and_escape", log: "你用合規大旗震住林總，趁機溜向電梯。" },
+              on_fail: { time_delta_minutes: 120, teleport_to_seat: true, stat_tag: "report_victim", log: "林總說『合規我來扛』，把你傳送回座位加班 2 小時。" }
+            },
+            {
+              id: "c3",
+              label: "「好的我馬上改！」（認命妥協）",
+              success_rate: 1.0,
+              on_success: { time_delta_minutes: 120, teleport_to_seat: true, stat_tag: "voluntary_overtime", log: "你主動回座位改報表，時間直接 +2 小時。" },
+              on_fail: { time_delta_minutes: 120, teleport_to_seat: true, stat_tag: "voluntary_overtime", log: "時間直接 +2 小時。" }
+            }
+          ]
+        },
+        {
+          id: "colleague_quick_check",
+          npc_role: "colleague",
+          npc_name: "阿明",
+          title: "順便幫我看一眼這個",
+          reason: "「欸你還沒走喔？幫我看一下這個 Excel 公式為什麼跳 #REF!。」",
+          trigger: { zone: "desk_area", alert_threshold: 80, cooldown_seconds: 18 },
+          counter_items: [
+            {
+              item_id: "noise_canceling_headphones",
+              effect: "ignore_encounter",
+              override_penalty_minutes: 0,
+              message: "你戴上降噪耳機假裝沒聽見，順利擦身而過。"
+            }
+          ],
+          choices: [
+            {
+              id: "c1",
+              label: "「我先去洗手間，等下回你。」",
+              success_rate: 0.8,
+              on_success: { time_delta_minutes: 5, npc_action: "release", log: "阿明半信半疑放你走。" },
+              on_fail: { time_delta_minutes: 35, teleport_to_seat: false, stat_tag: "formula_helper", log: "你被拉去修公式，花了 35 分鐘才脫身。" }
+            },
+            {
+              id: "c2",
+              label: "「用 XLOOKUP 取代 VLOOKUP，我先閃了！」",
+              success_rate: 0.55,
+              on_success: { time_delta_minutes: 3, npc_action: "stun_and_escape", log: "一句神回覆讓阿明當機，你趁機過關。" },
+              on_fail: { time_delta_minutes: 45, teleport_to_seat: false, stat_tag: "formula_helper", log: "阿明聽不懂還拉著你重講一遍，耗時 45 分鐘。" }
+            }
+          ]
+        },
+        {
+          id: "colleague_pantry_sync",
+          npc_role: "colleague",
+          npc_name: "小美",
+          title: "茶水間對齊需求",
+          reason: "「太好了抓到你！我們順便對一下下週活動的 12 項需求。」",
+          trigger: { zone: "pantry_area", alert_threshold: 75, cooldown_seconds: 20 },
+          counter_items: [
+            {
+              item_id: "hot_coffee_spill",
+              effect: "distract_npc",
+              override_penalty_minutes: 5,
+              message: "你把咖啡杯推到桌上製造動靜，小美急著拿抹布，你溜走了。"
+            }
+          ],
+          choices: [
+            {
+              id: "c1",
+              label: "「我建好 Notion 表格了，明天 10 點開會填。」",
+              success_rate: 0.72,
+              on_success: { time_delta_minutes: 8, npc_action: "release", log: "小美滿意地收下連結，放你去打卡。" },
+              on_fail: { time_delta_minutes: 50, teleport_to_seat: false, stat_tag: "meeting_trapped", log: "硬生生在茶水間站著開了 50 分鐘對齊會。" }
+            },
+            {
+              id: "c2",
+              label: "「我剛被叫去支援客服，先撤！」",
+              success_rate: 0.45,
+              on_success: { time_delta_minutes: 5, npc_action: "release", log: "小美同情地看著你離開。" },
+              on_fail: { time_delta_minutes: 120, teleport_to_seat: true, stat_tag: "sent_back_by_rumor", log: "剛好遇到主管經過聽見，直接把你送回座位加 2 小時！" }
+            }
+          ]
+        },
+        {
+          id: "boss_scope_creep",
+          npc_role: "boss",
+          npc_name: "林總",
+          title: "只是加一個小功能",
+          reason: "「你走之前順便把首頁改版加個動態特效，應該很快吧？」",
+          trigger: { zone: "elevator_lobby", alert_threshold: 95, cooldown_seconds: 30 },
+          counter_items: [
+            {
+              item_id: "fake_meeting_invite",
+              effect: "cancel_teleport",
+              override_penalty_minutes: 15,
+              message: "你亮出行事曆上的『法遵同步』邀請，林總暫緩加需求。"
+            }
+          ],
+          choices: [
+            {
+              id: "c1",
+              label: "「已開獨立 Ticket 排入下個 Sprint，避免影響現網。」",
+              success_rate: 0.6,
+              on_success: { time_delta_minutes: 12, npc_action: "step_aside", log: "林總勉強接受，你終於摸到電梯按鈕。" },
+              on_fail: { time_delta_minutes: 120, teleport_to_seat: true, stat_tag: "scope_creep_victim", log: "被抓回座位改版，下班時間直接 +2 小時。" }
+            },
+            {
+              id: "c2",
+              label: "「我先記錄需求，明早給您 A/B 方案。」",
+              success_rate: 0.5,
+              on_success: { time_delta_minutes: 10, npc_action: "release", log: "成功拖延到明天，保住準時收工希望。" },
+              on_fail: { time_delta_minutes: 120, teleport_to_seat: true, stat_tag: "scope_creep_victim", log: "林總堅持要看今晚版，直接傳送回座位 +2 小時。" }
+            }
+          ]
+        },
+        {
+          id: "colleague_printer_jam",
+          npc_role: "colleague",
+          npc_name: "凱文",
+          title: "影印機卡紙連坐法",
+          reason: "「兄弟救命！這疊合約要寄出，你懂拆卡紙對吧？」",
+          trigger: { zone: "printer_corner", alert_threshold: 70, cooldown_seconds: 15 },
+          counter_items: [
+            {
+              item_id: "out_of_office_sign",
+              effect: "block_encounter",
+              override_penalty_minutes: 0,
+              message: "你舉起『已交接完畢』牌子，凱文默默去找別人。"
+            }
+          ],
+          choices: [
+            {
+              id: "c1",
+              label: "「先開前蓋看燈號，我幫你叫維修單。」",
+              success_rate: 0.75,
+              on_success: { time_delta_minutes: 6, npc_action: "release", log: "你快速指點完就溜進走廊。" },
+              on_fail: { time_delta_minutes: 30, teleport_to_seat: false, stat_tag: "printer_mechanic", log: "滿手碳粉搞了 30 分鐘才把紙抽出來。" }
+            },
+            {
+              id: "c2",
+              label: "「我昨天才被它咬過，現在有陰影！」",
+              success_rate: 0.5,
+              on_success: { time_delta_minutes: 4, npc_action: "release", log: "凱文笑著放你走。" },
+              on_fail: { time_delta_minutes: 60, teleport_to_seat: false, stat_tag: "printer_mechanic", log: "最後還是被抓去印完 200 頁，耗時 1 小時。" }
+            }
+          ]
+        }
+      ]
+    };
+
+    const ITEM_LABELS = {
+      fake_client_call: "假客戶來電",
+      noise_canceling_headphones: "降噪耳機",
+      hot_coffee_spill: "打翻咖啡",
+      fake_meeting_invite: "假會議邀請",
+      out_of_office_sign: "已交接牌子"
+    };
+
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const OBSTACLES = [
+      { x: 150, y: 80, w: 130, h: 48, label: "辦公桌" },
+      { x: 150, y: 230, w: 130, h: 48, label: "隔板" },
+      { x: 380, y: 120, w: 110, h: 52, label: "茶水吧" },
+      { x: 380, y: 340, w: 120, h: 52, label: "影印機" },
+      { x: 600, y: 70, w: 46, h: 170, label: "主管隔間牆" },
+      { x: 600, y: 320, w: 46, h: 130, label: "走廊牆" }
+    ];
+
+    const EXIT_ZONE = { x: 805, y: 220, w: 72, h: 100 };
+    const SEAT_SPAWN = { x: 75, y: 270 };
+    const eventMap = Object.fromEntries(EVENTS_DATA.events.map(e => [e.id, e]));
+
+    function parseClock(str) {
+      const [h, m] = str.split(":").map(Number);
+      return h * 60 + m;
+    }
+
+    function formatClock(minutes) {
+      const wrapped = ((minutes % 1440) + 1440) % 1440;
+      const h = String(Math.floor(wrapped / 60)).padStart(2, "0");
+      const m = String(Math.floor(wrapped % 60)).padStart(2, "0");
+      return `${h}:${m}`;
+    }
+
+    function createInitialState() {
+      return {
+        mode: "playing",
+        clockMinutes: parseClock(EVENTS_DATA.clock_rules.start_time),
+        teleports: 0,
+        invulnTimer: 0,
+        inventory: ["fake_client_call"],
+        logs: ["17:55 準時收工計畫啟動！避開視線或用話術化解。"],
+        activeEvent: null,
+        activeNpc: null,
+        player: { x: SEAT_SPAWN.x, y: SEAT_SPAWN.y, r: 15, speed: 185 },
+        items: [
+          { id: "noise_canceling_headphones", x: 245, y: 180, r: 12, taken: false },
+          { id: "hot_coffee_spill", x: 435, y: 250, r: 12, taken: false },
+          { id: "out_of_office_sign", x: 440, y: 445, r: 12, taken: false },
+          { id: "fake_meeting_invite", x: 720, y: 120, r: 12, taken: false }
+        ],
+        npcs: [
+          { eventId: "colleague_quick_check", x: 220, y: 380, r: 16, angle: 0, waypoints: [{ x: 160, y: 380 }, { x: 320, y: 380 }], wpIndex: 1, speed: 75, alert: 0, cooldown: 0, stunTimer: 0 },
+          { eventId: "colleague_printer_jam", x: 440, y: 415, r: 16, angle: Math.PI, waypoints: [{ x: 350, y: 465 }, { x: 530, y: 465 }], wpIndex: 1, speed: 65, alert: 0, cooldown: 0, stunTimer: 0 },
+          { eventId: "colleague_pantry_sync", x: 440, y: 210, r: 16, angle: 0, waypoints: [{ x: 340, y: 70 }, { x: 530, y: 70 }], wpIndex: 1, speed: 80, alert: 0, cooldown: 0, stunTimer: 0 },
+          { eventId: "boss_report_blitz", x: 690, y: 270, r: 18, angle: Math.PI, waypoints: [{ x: 690, y: 130 }, { x: 690, y: 430 }], wpIndex: 1, speed: 95, alert: 0, cooldown: 0, stunTimer: 0 },
+          { eventId: "boss_scope_creep", x: 775, y: 160, r: 18, angle: Math.PI / 2, waypoints: [{ x: 775, y: 110 }, { x: 775, y: 430 }], wpIndex: 1, speed: 85, alert: 0, cooldown: 0, stunTimer: 0 }
+        ]
+      };
+    }
+
+    let state = createInitialState();
+    const keys = {};
+    window.addEventListener("keydown", e => { keys[e.key.toLowerCase()] = true; });
+    window.addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+
+    function showToast(text) {
+      const el = document.getElementById("toast");
+      el.textContent = text;
+      el.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function circleRectCollide(cx, cy, cr, rect) {
+      const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+      const ny = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+      const dx = cx - nx;
+      const dy = cy - ny;
+      return dx * dx + dy * dy < cr * cr;
+    }
+
+    function isInVisionCone(npc, player) {
+      const dx = player.x - npc.x;
+      const dy = player.y - npc.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 175) return false;
+      const angleToPlayer = Math.atan2(dy, dx);
+      let diff = angleToPlayer - npc.angle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      return Math.abs(diff) < 0.52;
+    }
+
+    function teleportPlayerToSeat(reasonText) {
+      const rules = EVENTS_DATA.clock_rules;
+      state.player.x = SEAT_SPAWN.x;
+      state.player.y = SEAT_SPAWN.y;
+      state.teleports += 1;
+      state.invulnTimer = rules.post_teleport_invulnerable_seconds;
+      if (rules.reset_npc_alert_on_teleport) {
+        for (const n of state.npcs) {
+          n.alert = 0;
+          n.cooldown = 4;
+        }
+      }
+      showToast(`被傳送回座位！${reasonText}`);
+    }
+
+    function openEventModal(npc, ev) {
+      state.mode = "modal";
+      state.activeNpc = npc;
+      state.activeEvent = ev;
+
+      document.getElementById("ev-meta").textContent =
+        `${ev.npc_role === "boss" ? "老闆" : "同事"}・${ev.npc_name}（警戒門檻 ${ev.trigger.alert_threshold}）`;
+      document.getElementById("ev-title").textContent = ev.title;
+      document.getElementById("ev-reason").textContent = ev.reason;
+
+      const choicesEl = document.getElementById("ev-choices");
+      choicesEl.innerHTML = "";
+      ev.choices.forEach(choice => {
+        const btn = document.createElement("button");
+        btn.className = "choice-btn";
+        const failPenalty = choice.on_fail.time_delta_minutes ?? EVENTS_DATA.clock_rules.default_fail_penalty_minutes;
+        btn.innerHTML = `
+          <div>${choice.label}</div>
+          <span class="choice-rate">成功率 ${Math.round(choice.success_rate * 100)}%｜失敗 +${failPenalty} 分${choice.on_fail.teleport_to_seat ? "（傳送回座位）" : ""}</span>
+        `;
+        btn.onclick = () => resolveChoice(choice);
+        choicesEl.appendChild(btn);
+      });
+
+      const itemsEl = document.getElementById("ev-items");
+      itemsEl.innerHTML = "";
+      const usableCounters = (ev.counter_items || []).filter(c => state.inventory.includes(c.item_id));
+      usableCounters.forEach(counter => {
+        const btn = document.createElement("button");
+        btn.className = "action-btn";
+        btn.textContent = `使用道具：${ITEM_LABELS[counter.item_id] || counter.item_id}（+${counter.override_penalty_minutes} 分）`;
+        btn.onclick = () => useCounterItem(counter);
+        itemsEl.appendChild(btn);
+      });
+
+      document.getElementById("event-modal").classList.add("open");
+    }
+
+    function closeEventModal() {
+      document.getElementById("event-modal").classList.remove("open");
+      state.activeEvent = null;
+      state.activeNpc = null;
+      state.mode = "playing";
+    }
+
+    function useCounterItem(counter) {
+      const ev = state.activeEvent;
+      const npc = state.activeNpc;
+      state.inventory = state.inventory.filter(id => id !== counter.item_id);
+      state.clockMinutes += counter.override_penalty_minutes || 0;
+      if (npc) {
+        npc.alert = 0;
+        npc.cooldown = ev.trigger.cooldown_seconds || 20;
+        npc.stunTimer = 3.5;
+      }
+      state.logs.push(`[道具] ${ev.npc_name}：${counter.message}`);
+      showToast(counter.message);
+      closeEventModal();
+    }
+
+    function resolveChoice(choice) {
+      const ev = state.activeEvent;
+      const npc = state.activeNpc;
+      const hit = Math.random() <= choice.success_rate;
+      const outcome = hit ? choice.on_success : choice.on_fail;
+
+      state.clockMinutes += outcome.time_delta_minutes ?? 0;
+      state.logs.push(`[${hit ? "化解成功" : "化解失敗"}] ${ev.npc_name}：${outcome.log}`);
+
+      if (npc) {
+        npc.alert = 0;
+        npc.cooldown = ev.trigger.cooldown_seconds || 20;
+        if (hit && (outcome.npc_action === "stun_and_escape" || outcome.npc_action === "step_aside")) {
+          npc.stunTimer = 4;
+        }
+      }
+
+      if (!hit && outcome.teleport_to_seat) {
+        teleportPlayerToSeat(`+${outcome.time_delta_minutes} 分`);
+      } else {
+        showToast(outcome.log);
+      }
+      closeEventModal();
+    }
+
+    function finishGame() {
+      state.mode = "finished";
+      const target = parseClock(EVENTS_DATA.clock_rules.target_time);
+      const diff = state.clockMinutes - target;
+      const clockStr = formatClock(state.clockMinutes);
+
+      let rank = "辦公室守夜人";
+      if (diff <= 0) rank = "準時傳說（隱藏彩蛋）";
+      else if (diff <= 30) rank = "微加班戰士";
+      else if (state.teleports > 0 && diff <= 150) rank = "報表受害者";
+
+      document.getElementById("res-title").textContent = `打卡時間：${clockStr}`;
+      document.getElementById("res-rank").textContent = `稱號：${rank}`;
+      document.getElementById("res-summary").innerHTML = `
+        目標時間：18:00｜${diff <= 0 ? `提前 ${Math.abs(diff)} 分鐘收工` : `加班 ${diff} 分鐘`}<br/>
+        被傳送回座位次數：<strong>${state.teleports}</strong> 次
+      `;
+      document.getElementById("res-logs").innerHTML = state.logs.map(l => `<div>・${l}</div>`).join("");
+      document.getElementById("result-modal").classList.add("open");
+    }
+
+    function update(dt) {
+      if (state.mode !== "playing") return;
+      if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt);
+
+      let vx = 0, vy = 0;
+      if (keys["w"] || keys["arrowup"]) vy -= 1;
+      if (keys["s"] || keys["arrowdown"]) vy += 1;
+      if (keys["a"] || keys["arrowleft"]) vx -= 1;
+      if (keys["d"] || keys["arrowright"]) vx += 1;
+      if (vx || vy) {
+        const len = Math.hypot(vx, vy);
+        vx /= len; vy /= len;
+        const nx = state.player.x + vx * state.player.speed * dt;
+        const ny = state.player.y + vy * state.player.speed * dt;
+        const p = state.player;
+        if (nx - p.r > 12 && nx + p.r < canvas.width - 12 && !OBSTACLES.some(o => circleRectCollide(nx, p.y, p.r, o))) p.x = nx;
+        if (ny - p.r > 12 && ny + p.r < canvas.height - 12 && !OBSTACLES.some(o => circleRectCollide(p.x, ny, p.r, o))) p.y = ny;
+      }
+
+      for (const item of state.items) {
+        if (item.taken) continue;
+        if (Math.hypot(state.player.x - item.x, state.player.y - item.y) < state.player.r + item.r + 6) {
+          item.taken = true;
+          state.inventory.push(item.id);
+          showToast(`撿到道具：${ITEM_LABELS[item.id] || item.id}`);
+        }
+      }
+
+      for (const npc of state.npcs) {
+        if (npc.cooldown > 0) npc.cooldown = Math.max(0, npc.cooldown - dt);
+        if (npc.stunTimer > 0) {
+          npc.stunTimer = Math.max(0, npc.stunTimer - dt);
+          continue;
+        }
+        const wp = npc.waypoints[npc.wpIndex];
+        const dx = wp.x - npc.x;
+        const dy = wp.y - npc.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 6) npc.wpIndex = (npc.wpIndex + 1) % npc.waypoints.length;
+        else {
+          npc.angle = Math.atan2(dy, dx);
+          npc.x += (dx / dist) * npc.speed * dt;
+          npc.y += (dy / dist) * npc.speed * dt;
+        }
+
+        const ev = eventMap[npc.eventId];
+        const seen = state.invulnTimer <= 0 && npc.cooldown <= 0 && isInVisionCone(npc, state.player);
+        const touch = state.invulnTimer <= 0 && npc.cooldown <= 0 &&
+          Math.hypot(npc.x - state.player.x, npc.y - state.player.y) < npc.r + state.player.r + 10;
+
+        npc.alert = seen ? Math.min(ev.trigger.alert_threshold, npc.alert + dt * 75) : Math.max(0, npc.alert - dt * 28);
+        if (touch || npc.alert >= ev.trigger.alert_threshold) {
+          openEventModal(npc, ev);
+          break;
+        }
+      }
+
+      const p = state.player;
+      if (p.x + p.r > EXIT_ZONE.x && p.x - p.r < EXIT_ZONE.x + EXIT_ZONE.w &&
+          p.y + p.r > EXIT_ZONE.y && p.y - p.r < EXIT_ZONE.y + EXIT_ZONE.h) {
+        finishGame();
+      }
+
+      const clockEl = document.getElementById("hud-clock");
+      clockEl.textContent = formatClock(state.clockMinutes);
+      clockEl.className = state.clockMinutes > parseClock(EVENTS_DATA.clock_rules.target_time) ? "overtime" : "ontime";
+      document.getElementById("hud-teleports").textContent = state.teleports;
+      document.getElementById("hud-items").textContent =
+        state.inventory.length ? state.inventory.map(id => ITEM_LABELS[id] || id).join("、") : "無";
+      document.getElementById("hud-status").textContent =
+        state.invulnTimer > 0 ? `無敵緩衝 ${state.invulnTimer.toFixed(1)}s` : "潛行中";
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = "rgba(255,255,255,0.04)";
+      ctx.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 45) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+      for (let y = 0; y < canvas.height; y += 45) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+
+      ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+      ctx.beginPath();
+      ctx.arc(SEAT_SPAWN.x, SEAT_SPAWN.y, 26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#7dd3fc";
+      ctx.font = "12px sans-serif";
+      ctx.fillText("座位", SEAT_SPAWN.x - 12, SEAT_SPAWN.y + 42);
+
+      ctx.fillStyle = "rgba(74, 222, 128, 0.25)";
+      ctx.strokeStyle = "#4ade80";
+      ctx.lineWidth = 2;
+      ctx.fillRect(EXIT_ZONE.x, EXIT_ZONE.y, EXIT_ZONE.w, EXIT_ZONE.h);
+      ctx.strokeRect(EXIT_ZONE.x, EXIT_ZONE.y, EXIT_ZONE.w, EXIT_ZONE.h);
+      ctx.fillStyle = "#dcfce7";
+      ctx.font = "bold 16px sans-serif";
+      ctx.fillText("EXIT", EXIT_ZONE.x + 16, EXIT_ZONE.y + 48);
+      ctx.font = "12px sans-serif";
+      ctx.fillText("打卡下班", EXIT_ZONE.x + 12, EXIT_ZONE.y + 70);
+
+      for (const o of OBSTACLES) {
+        ctx.fillStyle = "#334155";
+        ctx.fillRect(o.x, o.y, o.w, o.h);
+        ctx.strokeStyle = "#64748b";
+        ctx.strokeRect(o.x, o.y, o.w, o.h);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "12px sans-serif";
+        ctx.fillText(o.label, o.x + 8, o.y + o.h / 2 + 4);
+      }
+
+      for (const item of state.items) {
+        if (item.taken) continue;
+        ctx.fillStyle = "#fbbf24";
+        ctx.beginPath();
+        ctx.arc(item.x, item.y, item.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fef3c7";
+        ctx.font = "11px sans-serif";
+        ctx.fillText(ITEM_LABELS[item.id] || item.id, item.x - 24, item.y - 16);
+      }
+
+      for (const npc of state.npcs) {
+        const ev = eventMap[npc.eventId];
+        if (npc.stunTimer <= 0 && npc.cooldown <= 0) {
+          ctx.fillStyle = ev.npc_role === "boss" ? "rgba(244, 63, 94, 0.18)" : "rgba(250, 204, 21, 0.14)";
+          ctx.beginPath();
+          ctx.moveTo(npc.x, npc.y);
+          ctx.arc(npc.x, npc.y, 175, npc.angle - 0.52, npc.angle + 0.52);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.fillStyle = npc.stunTimer > 0 ? "#64748b" : (ev.npc_role === "boss" ? "#f43f5e" : "#fb923c");
+        ctx.beginPath();
+        ctx.arc(npc.x, npc.y, npc.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.font = "11px sans-serif";
+        ctx.fillText(ev.npc_name, npc.x - 16, npc.y - npc.r - 6);
+        if (npc.alert > 0) {
+          const pct = npc.alert / ev.trigger.alert_threshold;
+          ctx.fillStyle = "#0f172a";
+          ctx.fillRect(npc.x - 20, npc.y + npc.r + 5, 40, 6);
+          ctx.fillStyle = "#fb7185";
+          ctx.fillRect(npc.x - 20, npc.y + npc.r + 5, 40 * pct, 6);
+        }
+      }
+
+      ctx.fillStyle = state.invulnTimer > 0 ? "#93c5fd" : "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(state.player.x, state.player.y, state.player.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#e0f2fe";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    let lastTime = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    document.getElementById("btn-restart").onclick = () => {
+      document.getElementById("result-modal").classList.remove("open");
+      state = createInitialState();
+    };
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
